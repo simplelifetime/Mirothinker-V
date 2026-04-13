@@ -10,8 +10,6 @@ import base64
 import json
 import logging
 import os
-import re
-import time
 from typing import Any, Dict, List
 
 import requests
@@ -165,353 +163,6 @@ def download_and_encode_images(
 SERPER_BASE_URL = os.getenv("SERPER_BASE_URL", "https://google.serper.dev")
 SERPER_API_KEY = os.getenv("SERPER_API_KEY", "")
 
-# "serper" (default) or "api_hub"
-GOOGLE_SEARCH_PROXY = os.getenv("GOOGLE_SEARCH_PROXY", "serper")
-
-# Separate proxy for image_search / visual_search; defaults to GOOGLE_SEARCH_PROXY
-# so existing behaviour is preserved unless explicitly overridden.
-IMAGE_SEARCH_PROXY = os.getenv("IMAGE_SEARCH_PROXY", GOOGLE_SEARCH_PROXY)
-
-# APIHub configuration (only used when GOOGLE_SEARCH_PROXY=api_hub)
-APIHUB_URL = ""
-APIHUB_API_KEY = os.getenv("APIHUB_API_KEY", "")
-APIHUB_USER_EMAIL = os.getenv("APIHUB_USER_EMAIL", "")
-
-# global_search_v2 for ImageSearch/VisualSearch (different MCP server, different api_key)
-GLOBAL_SEARCH_URL = ""
-GLOBAL_SEARCH_API_KEY = os.getenv("GLOBAL_SEARCH_API_KEY", "")
-
-_apihub_auth_proxy = None
-
-def _get_apihub_auth_proxy():
-    """Lazy-load apihub_auth_proxy to avoid import errors when not using api_hub."""
-    global _apihub_auth_proxy
-    if _apihub_auth_proxy is None:
-        os.environ.setdefault("SEC_TOKEN_PATH", "/etc/tce_dynamic/identity.token")
-        os.environ.setdefault("BYTE_REGION", "CN")
-        from seed.auth import apihub_auth_proxy
-        _apihub_auth_proxy = apihub_auth_proxy
-    return _apihub_auth_proxy
-
-
-def _make_apihub_request(search_request: Dict[str, Any], max_attempts: int = 3) -> Dict[str, Any]:
-    """
-    Make a synchronous request to APIHub apihub_google_search_bayou.
-    Uses the sync apihub_auth_proxy.post() method.
-
-    Returns the parsed inner JSON (search_response_list etc.) or raises an exception.
-    """
-    auth_proxy = _get_apihub_auth_proxy()
-    headers = {
-        "api-key": APIHUB_API_KEY,
-        "Content-Type": "application/json",
-        "project-id": os.getenv("MERLIN_JOB_ID", "0"),
-        "user": APIHUB_USER_EMAIL,
-    }
-    payload = {
-        "jsonrpc": "2.0",
-        "method": "tools/call",
-        "params": {
-            "name": "apihub_google_search_bayou",
-            "arguments": {
-                "search_request_list": [search_request]
-            },
-        },
-    }
-
-    last_error = None
-    for attempt in range(1, max_attempts + 1):
-        try:
-            resp = auth_proxy.post(url=APIHUB_URL, headers=headers, json=payload, timeout=30)
-            resp_json = resp.json()
-
-            if "error" in resp_json and resp_json["error"]:
-                raise RuntimeError(f"APIHub error: {resp_json['error']}")
-
-            result = resp_json.get("result", {})
-            if result.get("isError"):
-                content = result.get("content", [])
-                text = next((c["text"] for c in content if c.get("type") == "text"), "unknown error")
-                raise RuntimeError(f"APIHub backend error: {text[:300]}")
-
-            mcp_content = result["content"]
-            text_item = next(item for item in mcp_content if item.get("type") == "text")
-            return json.loads(text_item["text"])
-
-        except Exception as e:
-            last_error = e
-            logger.warning(f"APIHub request failed (attempt {attempt}/{max_attempts}): {e}")
-            if attempt < max_attempts:
-                time.sleep(2 * attempt)
-
-    raise last_error
-
-
-def _apihub_google_search(q: str, gl: str, hl: str, num: int) -> dict:
-    """
-    Execute Google search via APIHub proxy.
-    Converts the APIHub response format to match Serper's format for compatibility.
-
-    Serper organic item fields: title, link, snippet, position, date, sitelinks, ...
-    APIHub provides: title, url, snippet. We map url→link and add position.
-    Fields not available from APIHub (date, sitelinks) will be absent.
-    """
-    search_request = {"query": q.strip(), "gl": gl, "hl": hl, "num": num}
-    inner = _make_apihub_request(search_request)
-
-    organic = []
-    for sr in inner.get("search_response_list", []):
-        docs = sorted(sr.get("documents", []), key=lambda d: d.get("rank", 1e9))
-        for idx, doc in enumerate(docs):
-            di = doc.get("doc_info", doc)
-            snippet = di.get("snippet", [{"text": ""}])
-            if isinstance(snippet, list) and snippet:
-                snippet = snippet[0].get("text", "")
-            organic.append({
-                "title": di.get("title", ""),
-                "link": di.get("url", ""),
-                "snippet": snippet if isinstance(snippet, str) else "",
-                "position": idx + 1,
-            })
-
-    return {
-        "searchParameters": {"q": q, "gl": gl, "hl": hl, "num": num, "type": "search"},
-        "organic": organic[:num],
-    }
-
-
-def _apihub_scholar_search(q: str, gl: str, hl: str, num: int) -> dict:
-    """
-    Execute Google Scholar search via APIHub proxy (search_type=scholar).
-    Converts the APIHub response format to match Serper's format for compatibility.
-
-    Serper scholar organic item fields: title, link, snippet, position, year,
-        publicationInfo, citedBy, ...
-    APIHub provides: title, url, snippet, host_info.hostname. We map accordingly.
-    Fields not available from APIHub (year, citedBy) will be absent.
-    """
-    search_request = {"query": q.strip(), "search_type": "scholar", "gl": gl, "hl": hl, "num": num}
-    inner = _make_apihub_request(search_request)
-
-    organic = []
-    for sr in inner.get("search_response_list", []):
-        docs = sorted(sr.get("documents", []), key=lambda d: d.get("rank", 1e9))
-        for idx, doc in enumerate(docs):
-            di = doc.get("doc_info", doc)
-            snippet = di.get("snippet", [{"text": ""}])
-            if isinstance(snippet, list) and snippet:
-                snippet = snippet[0].get("text", "")
-            url = di.get("htmlUrl") or di.get("pdfUrl") or di.get("url", "")
-            entry = {
-                "title": di.get("title", ""),
-                "link": url,
-                "snippet": snippet if isinstance(snippet, str) else "",
-                "position": idx + 1,
-            }
-            publication = (
-                di.get("publicationInfo")
-                or di.get("publication")
-                or doc.get("host_info", {}).get("hostname", "")
-            )
-            if publication:
-                entry["publicationInfo"] = publication
-            year = di.get("year", di.get("publish_time", ""))
-            if year:
-                entry["year"] = year
-            cited_by = di.get("citedBy", "")
-            if cited_by:
-                entry["citedBy"] = cited_by
-            organic.append(entry)
-
-    return {
-        "searchParameters": {"q": q, "gl": gl, "hl": hl, "num": num, "type": "scholar"},
-        "organic": organic[:num],
-    }
-
-
-def _make_global_search_request(tool_name: str, arguments: Dict[str, Any], max_attempts: int = 3) -> Dict[str, Any]:
-    """
-    Make a synchronous request to global_search_v2 MCP server.
-    Used for ImageSearch and VisualSearch.
-    """
-    auth_proxy = _get_apihub_auth_proxy()
-    headers = {
-        "api-key": GLOBAL_SEARCH_API_KEY,
-        "Content-Type": "application/json",
-        "call_email": APIHUB_USER_EMAIL,
-    }
-    payload = {
-        "jsonrpc": "2.0",
-        "method": "tools/call",
-        "params": {
-            "name": tool_name,
-            "arguments": arguments,
-        },
-    }
-
-    last_error = None
-    for attempt in range(1, max_attempts + 1):
-        try:
-            resp = auth_proxy.post(url=GLOBAL_SEARCH_URL, headers=headers, json=payload, timeout=60)
-            resp_json = resp.json()
-
-            result = resp_json.get("result", {})
-            if result.get("isError"):
-                content = result.get("content", [])
-                text = next((c["text"] for c in content if c.get("type") == "text"), "unknown error")
-                raise RuntimeError(f"global_search_v2 error: {text[:300]}")
-
-            mcp_content = result["content"]
-            text_item = next(item for item in mcp_content if item.get("type") == "text")
-            inner = json.loads(text_item["text"])
-            sr_data = inner.get("result", inner)
-            return sr_data
-
-        except Exception as e:
-            last_error = e
-            logger.warning(f"global_search_v2 {tool_name} failed (attempt {attempt}/{max_attempts}): {e}")
-            if attempt < max_attempts:
-                time.sleep(2 * attempt)
-
-    raise last_error
-
-
-def _apihub_image_search(q: str, gl: str, hl: str, num: int) -> dict:
-    """
-    Execute image search via global_search_v2 ImageSearch.
-    Converts response to match Serper /images format.
-
-    Serper images item: title, imageUrl, imageWidth, imageHeight, thumbnailUrl,
-                        source, domain, link, position
-    """
-    sr_data = _make_global_search_request("ImageSearch", {
-        "search_request_list": [{"query": q.strip(), "thumbnail_size": "small"}]
-    })
-
-    images = []
-    for sr in sr_data.get("search_response_list", []):
-        for idx, doc in enumerate(sr.get("documents", [])):
-            di = doc.get("doc_info", doc)
-            title = di.get("title", "")
-            link = di.get("url", "")
-
-            image_url = ""
-            thumbnail_url = ""
-            width = 0
-            height = 0
-            text_snippet = ""
-            for s in di.get("snippet", []):
-                if s.get("type") == "image":
-                    img = s.get("image", {})
-                    image_url = img.get("image_url") or img.get("display_url") or img.get("internal_url", "")
-                    thumbnail_url = img.get("thumbnail_internal_url") or img.get("thumbnail_display_url", "")
-                    width = img.get("width", 0)
-                    height = img.get("height", 0)
-                elif s.get("type") == "text":
-                    text_snippet = s.get("text", "")
-
-            images.append({
-                "title": title,
-                "imageUrl": image_url or thumbnail_url,
-                "imageWidth": width,
-                "imageHeight": height,
-                "thumbnailUrl": thumbnail_url,
-                "link": link,
-                "source": title,
-                "position": idx + 1,
-            })
-
-    return {
-        "searchParameters": {"q": q, "gl": gl, "hl": hl, "num": num, "type": "images"},
-        "images": images[:num],
-    }
-
-
-_OSS_PUBLIC_TO_INTERNAL_RE = re.compile(
-    r"(\.oss-cn-[a-z]+)(\.)(?!internal)(aliyuncs\.com)"
-)
-
-
-def _to_oss_internal_url(url: str) -> str:
-    """Convert Alibaba Cloud OSS public endpoint to VPC-internal endpoint."""
-    return _OSS_PUBLIC_TO_INTERNAL_RE.sub(r"\1-internal\2\3", url)
-
-
-def _apihub_visual_search(image_url: str, gl: str, hl: str, num: int) -> dict:
-    """
-    Execute visual search via global_search_v2 VisualSearch.
-    Converts response to match Serper /lens format.
-
-    Serper lens organic item: title, link, snippet, imageUrl, position
-    """
-    image_base64 = None
-    url = image_url.strip()
-    for download_url in (url, _to_oss_internal_url(url)):
-        try:
-            resp = requests.get(download_url, timeout=(5, 15))
-            resp.raise_for_status()
-            image_base64 = base64.b64encode(resp.content).decode("utf-8")
-            break
-        except Exception as e:
-            logger.warning(f"Failed to download image from {download_url}: {e}")
-
-    search_request: Dict[str, Any] = {
-        "query": "",
-        "image_query": {
-            "url": image_url.strip(),
-            "region_of_interest": {"x_min": 0, "y_min": 0, "x_max": 1, "y_max": 1},
-        },
-        "thumbnail_size": "small",
-    }
-    if image_base64:
-        search_request["image_query"]["image_base64"] = image_base64
-
-    sr_data = _make_global_search_request("VisualSearch", {
-        "search_request_list": [search_request]
-    })
-
-    organic = []
-    all_images = []
-    for sr in sr_data.get("search_response_list", []):
-        for idx, doc in enumerate(sr.get("documents", [])):
-            di = doc.get("doc_info", doc)
-            title = di.get("title", "")
-            link = di.get("url", "")
-
-            image_url_val = ""
-            thumbnail_url = ""
-            text_snippet = ""
-            for s in di.get("snippet", []):
-                if s.get("type") == "image":
-                    img = s.get("image", {})
-                    image_url_val = img.get("image_url") or img.get("display_url") or img.get("internal_url", "")
-                    thumbnail_url = img.get("thumbnail_internal_url") or img.get("thumbnail_display_url", "")
-                elif s.get("type") == "text":
-                    text_snippet = s.get("text", "")
-
-            organic.append({
-                "title": title,
-                "link": link,
-                "snippet": text_snippet,
-                "imageUrl": image_url_val or thumbnail_url,
-                "position": idx + 1,
-            })
-            if image_url_val or thumbnail_url:
-                all_images.append({
-                    "title": title,
-                    "link": link,
-                    "imageUrl": image_url_val or thumbnail_url,
-                    "thumbnailUrl": thumbnail_url,
-                    "position": idx + 1,
-                })
-
-    return {
-        "searchParameters": {"q": image_url, "gl": gl, "hl": hl, "num": num, "type": "lens"},
-        "organic": organic[:num],
-        "images": all_images[:num],
-    }
-
-
 # Initialize FastMCP server
 mcp = FastMCP("serper-mcp-server")
 
@@ -592,30 +243,26 @@ def google_search(
         )
 
     try:
-        normalized_num = num if num is not None else 10
-        if GOOGLE_SEARCH_PROXY == "api_hub":
-            data = _apihub_google_search(q, gl, hl, normalized_num)
-        else:
-            if not SERPER_API_KEY:
-                return json.dumps(
-                    {"success": False, "error": "SERPER_API_KEY environment variable not set", "results": []},
-                    ensure_ascii=False,
-                )
+        if not SERPER_API_KEY:
+            return json.dumps(
+                {"success": False, "error": "SERPER_API_KEY environment variable not set", "results": []},
+                ensure_ascii=False,
+            )
 
-            payload: dict[str, Any] = {"q": q.strip(), "gl": gl, "hl": hl}
-            if location:
-                payload["location"] = location
-            payload["num"] = num if num is not None else 10
-            if tbs:
-                payload["tbs"] = tbs
-            if page is not None:
-                payload["page"] = page
-            if autocorrect is not None:
-                payload["autocorrect"] = autocorrect
+        payload: dict[str, Any] = {"q": q.strip(), "gl": gl, "hl": hl}
+        if location:
+            payload["location"] = location
+        payload["num"] = num if num is not None else 10
+        if tbs:
+            payload["tbs"] = tbs
+        if page is not None:
+            payload["page"] = page
+        if autocorrect is not None:
+            payload["autocorrect"] = autocorrect
 
-            headers = {"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"}
-            response = make_serper_request("search", payload, headers)
-            data = response.json()
+        headers = {"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"}
+        response = make_serper_request("search", payload, headers)
+        data = response.json()
 
         # filter out HuggingFace dataset or space urls
         organic_results = []
@@ -698,23 +345,20 @@ def scholar_search(
     try:
         requested_num = num if num is not None else 10
 
-        if GOOGLE_SEARCH_PROXY == "api_hub":
-            data = _apihub_scholar_search(q, gl, hl, requested_num)
-        else:
-            if not SERPER_API_KEY:
-                return json.dumps(
-                    {"success": False, "error": "SERPER_API_KEY environment variable not set", "results": []},
-                    ensure_ascii=False,
-                )
+        if not SERPER_API_KEY:
+            return json.dumps(
+                {"success": False, "error": "SERPER_API_KEY environment variable not set", "results": []},
+                ensure_ascii=False,
+            )
 
-            payload: dict[str, Any] = {"q": q.strip(), "gl": gl, "hl": hl}
-            payload["num"] = requested_num
-            if page is not None:
-                payload["page"] = page
+        payload: dict[str, Any] = {"q": q.strip(), "gl": gl, "hl": hl}
+        payload["num"] = requested_num
+        if page is not None:
+            payload["page"] = page
 
-            headers = {"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"}
-            response = make_serper_request("scholar", payload, headers)
-            data = response.json()
+        headers = {"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"}
+        response = make_serper_request("scholar", payload, headers)
+        data = response.json()
 
         data = decode_http_urls_in_dict(data)
 
@@ -765,26 +409,22 @@ def image_search(
         )
 
     try:
-        normalized_num = num if num is not None else 5
-        if IMAGE_SEARCH_PROXY == "api_hub":
-            data = _apihub_image_search(q, gl, hl, normalized_num)
-        else:
-            if not SERPER_API_KEY:
-                return json.dumps(
-                    {"success": False, "error": "SERPER_API_KEY environment variable not set", "results": []},
-                    ensure_ascii=False,
-                )
+        if not SERPER_API_KEY:
+            return json.dumps(
+                {"success": False, "error": "SERPER_API_KEY environment variable not set", "results": []},
+                ensure_ascii=False,
+            )
 
-            payload: dict[str, Any] = {"q": q.strip(), "gl": gl, "hl": hl}
-            if location:
-                payload["location"] = location
-            payload["num"] = num if num is not None else 5
-            if page is not None:
-                payload["page"] = page
+        payload: dict[str, Any] = {"q": q.strip(), "gl": gl, "hl": hl}
+        if location:
+            payload["location"] = location
+        payload["num"] = num if num is not None else 5
+        if page is not None:
+            payload["page"] = page
 
-            headers = {"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"}
-            response = make_serper_request("images", payload, headers)
-            data = response.json()
+        headers = {"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"}
+        response = make_serper_request("images", payload, headers)
+        data = response.json()
 
         data = decode_http_urls_in_dict(data)
 
@@ -847,25 +487,22 @@ def visual_search(
     try:
         requested_num = num if num is not None else 5
 
-        if IMAGE_SEARCH_PROXY == "api_hub":
-            data = _apihub_visual_search(image_url, gl, hl, requested_num)
-        else:
-            if not SERPER_API_KEY:
-                return json.dumps(
-                    {"success": False, "error": "SERPER_API_KEY environment variable not set", "results": []},
-                    ensure_ascii=False,
-                )
+        if not SERPER_API_KEY:
+            return json.dumps(
+                {"success": False, "error": "SERPER_API_KEY environment variable not set", "results": []},
+                ensure_ascii=False,
+            )
 
-            payload: dict[str, Any] = {"url": image_url.strip(), "gl": gl, "hl": hl}
-            if location:
-                payload["location"] = location
-            payload["num"] = requested_num
-            if page is not None:
-                payload["page"] = page
+        payload: dict[str, Any] = {"url": image_url.strip(), "gl": gl, "hl": hl}
+        if location:
+            payload["location"] = location
+        payload["num"] = requested_num
+        if page is not None:
+            payload["page"] = page
 
-            headers = {"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"}
-            response = make_serper_request("lens", payload, headers)
-            data = response.json()
+        headers = {"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"}
+        response = make_serper_request("lens", payload, headers)
+        data = response.json()
 
         data = decode_http_urls_in_dict(data)
 

@@ -200,7 +200,7 @@ class OSSUploader:
 
         try:
             image_name = f"{self.generate_random_string()}.jpeg"
-            target_path = f"/image/{image_name}"
+            target_path = f"image/{image_name}"
 
             if byte:
                 image_bytes = BytesIO(image)

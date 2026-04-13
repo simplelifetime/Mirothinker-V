@@ -22,14 +22,8 @@ EVAL_MODEL = os.environ.get("EVAL_MODEL")
 
 
 
-# evaluation_llm_client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
-# model_as_a_judge_client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
-evaluation_llm_client = AsyncAzureOpenAI(api_key=OPENAI_API_KEY,
-    api_version=EVAL_API_VERSION,
-    azure_endpoint=OPENAI_BASE_URL,)
-model_as_a_judge_client = AzureOpenAI(api_key=OPENAI_API_KEY,
-    api_version=EVAL_API_VERSION,
-    azure_endpoint=OPENAI_BASE_URL,)
+evaluation_llm_client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+model_as_a_judge_client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
 
 
 # ================================================

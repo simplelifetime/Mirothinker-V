@@ -20,7 +20,6 @@ SERPER_API_KEY = os.environ.get("SERPER_API_KEY", "")
 SERPER_BASE_URL = os.environ.get("SERPER_BASE_URL", "https://google.serper.dev")
 JINA_API_KEY = os.environ.get("JINA_API_KEY", "")
 JINA_BASE_URL = os.environ.get("JINA_BASE_URL", "https://r.jina.ai")
-GOOGLE_SEARCH_PROXY = os.environ.get("GOOGLE_SEARCH_PROXY", "serper")
 
 # Proxy env vars to forward to MCP subprocess (StdioServerParameters.env replaces
 # the parent env, so these must be passed explicitly).
@@ -115,9 +114,9 @@ async def google_search(
     Returns:
         The search results.
     """
-    if GOOGLE_SEARCH_PROXY != "api_hub" and SERPER_API_KEY == "":
+    if SERPER_API_KEY == "":
         return (
-            "[ERROR]: SERPER_API_KEY is not set and GOOGLE_SEARCH_PROXY is not 'api_hub', "
+            "[ERROR]: SERPER_API_KEY is not set, "
             "google_search tool is not available."
         )
 
@@ -134,15 +133,11 @@ async def google_search(
         arguments["location"] = location
     if tbs:
         arguments["tbs"] = tbs
-    # Prepare environment variables, inheriting from current environment
     server_env = {
         **_PROXY_ENV,
         "SERPER_API_KEY": SERPER_API_KEY,
         "SERPER_BASE_URL": SERPER_BASE_URL,
     }
-    for key in ("GOOGLE_SEARCH_PROXY", "APIHUB_API_KEY", "APIHUB_USER_EMAIL"):
-        if key in os.environ:
-            server_env[key] = os.environ[key]
     if "MIROFLOW_TASK_ID" in os.environ:
         server_env["MIROFLOW_TASK_ID"] = os.environ["MIROFLOW_TASK_ID"]
 
@@ -707,9 +702,9 @@ async def scholar_search(
     Returns:
         The scholarly search results.
     """
-    if GOOGLE_SEARCH_PROXY != "api_hub" and SERPER_API_KEY == "":
+    if SERPER_API_KEY == "":
         return (
-            "[ERROR]: SERPER_API_KEY is not set and GOOGLE_SEARCH_PROXY is not 'api_hub', "
+            "[ERROR]: SERPER_API_KEY is not set, "
             "scholar_search tool is not available."
         )
 
@@ -721,15 +716,11 @@ async def scholar_search(
         "num": num,
         "page": page,
     }
-    # Prepare environment variables, inheriting from current environment
     server_env = {
         **_PROXY_ENV,
         "SERPER_API_KEY": SERPER_API_KEY,
         "SERPER_BASE_URL": SERPER_BASE_URL,
     }
-    for key in ("GOOGLE_SEARCH_PROXY", "APIHUB_API_KEY", "APIHUB_USER_EMAIL"):
-        if key in os.environ:
-            server_env[key] = os.environ[key]
     if "MIROFLOW_TASK_ID" in os.environ:
         server_env["MIROFLOW_TASK_ID"] = os.environ["MIROFLOW_TASK_ID"]
 
@@ -808,15 +799,11 @@ async def image_search(
     }
     if location:
         arguments["location"] = location
-    # Prepare environment variables, inheriting from current environment
     server_env = {
         **_PROXY_ENV,
         "SERPER_API_KEY": SERPER_API_KEY,
         "SERPER_BASE_URL": SERPER_BASE_URL,
     }
-    for key in ("GOOGLE_SEARCH_PROXY", "IMAGE_SEARCH_PROXY", "APIHUB_API_KEY", "APIHUB_USER_EMAIL", "GLOBAL_SEARCH_API_KEY"):
-        if key in os.environ:
-            server_env[key] = os.environ[key]
     if "MIROFLOW_TASK_ID" in os.environ:
         server_env["MIROFLOW_TASK_ID"] = os.environ["MIROFLOW_TASK_ID"]
 
@@ -895,15 +882,11 @@ async def visual_search(
     }
     if location:
         arguments["location"] = location
-    # Prepare environment variables, inheriting from current environment
     server_env = {
         **_PROXY_ENV,
         "SERPER_API_KEY": SERPER_API_KEY,
         "SERPER_BASE_URL": SERPER_BASE_URL,
     }
-    for key in ("GOOGLE_SEARCH_PROXY", "IMAGE_SEARCH_PROXY", "APIHUB_API_KEY", "APIHUB_USER_EMAIL", "GLOBAL_SEARCH_API_KEY"):
-        if key in os.environ:
-            server_env[key] = os.environ[key]
     if "MIROFLOW_TASK_ID" in os.environ:
         server_env["MIROFLOW_TASK_ID"] = os.environ["MIROFLOW_TASK_ID"]
 
