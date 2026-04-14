@@ -1,27 +1,25 @@
 #!/bin/bash
-export OPENAI_API_KEY=
+export OPENAI_API_KEY=""
 export EVAL_OPENAI_API_KEY=""
-export EVAL_OPENAI_BASE_URL=""
-export EVAL_API_VERSION="2024-02-01"
-export EVAL_MODEL="gpt-4.1-2025-04-14"
-export AZURE_OPENAI_ENDPOINT=""
+export EVAL_MODEL=""
 export OPENAI_BACKEND="openai"
 
 # Configuration parameters
 NUM_RUNS=3
 BENCHMARK_NAME="mmbc"
 LLM_PROVIDER="openai"
-AGENT_SET="mmsearch"
+AGENT_SET="lmm-searcher"
 MAX_CONTEXT_LENGTH=262144
 MAX_CONCURRENT=10
 PASS_AT_K=1
 TEMPERATURE=1.0
-API_KEY=${API_KEY:-"xxx"}
-BASE_URL="http://localhost:8000/v1"
-LLM_MODEL="qwen2.5-vl-7b"
+API_KEY=""
+BASE_URL=""
+LLM="seed-1.8"
+LLM_MODEL=""
 
 # Set results directory
-RESULTS_DIR="../../logs/${BENCHMARK_NAME}/${LLM_PROVIDER}_qwen2.5-vl_${AGENT_SET}"
+RESULTS_DIR="../../logs/${BENCHMARK_NAME}/${LLM_PROVIDER}_${LLM}_${AGENT_SET}"
 
 echo "Starting $NUM_RUNS runs of the evaluation..."
 echo "Results will be saved in: $RESULTS_DIR"
@@ -43,8 +41,7 @@ for i in $(seq 1 $NUM_RUNS); do
     (
         uv run python benchmarks/common_benchmark.py \
             benchmark=$BENCHMARK_NAME \
-            benchmark.data.metadata_file="data.jsonl" \
-            llm=qwen2.5-vl \
+            llm=$LLM \
             llm.provider=$LLM_PROVIDER \
             llm.model_name=$LLM_MODEL \
             llm.base_url=$BASE_URL \
@@ -55,7 +52,6 @@ for i in $(seq 1 $NUM_RUNS); do
             benchmark.execution.max_tasks=null \
             benchmark.execution.max_concurrent=$MAX_CONCURRENT \
             benchmark.execution.pass_at_k=$PASS_AT_K \
-            benchmark.data.data_dir=../../data/MMBC \
             agent=$AGENT_SET \
             hydra.run.dir=${RESULTS_DIR}/$RUN_ID \
             2>&1 | tee "$RESULTS_DIR/${RUN_ID}_output.log" 

@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://arxiv.org/abs/xxxx.xxxxx"><b>[📜 Paper]</b></a> •
-  <a href="https://github.com/RUCAIBox/Revisiting-Visual-COT"><b>[🏠 Project Page]</b></a> •
+  <a href="https://github.com/RUCAIBox/LMM-Searcher"><b>[🏠 Project Page]</b></a> •
   <a href="https://huggingface.co/datasets/your-repo"><b>[📊 Dataset]</b></a> •
   <a href="https://huggingface.co/your-repo"><b>[🤗 Models]</b></a>
 </p>
@@ -10,7 +10,7 @@
 ---
 
 ## 📢 News
-* **[2026-04-09]** We release the paper and code for **Towards Long-horizon Agentic Visual Search**.
+* **[2026-04-15]** We release the paper and code for **Towards Long-horizon Agentic Visual Search**.
 
 ## 💡 Overview
 
@@ -47,8 +47,8 @@ We present the main results below.
 
 ```bash
 # Clone the repository
-git clone https://github.com/RUCAIBox/Revisiting-Visual-COT
-cd Revisiting-Visual-COT
+git clone https://github.com/RUCAIBox/LMM-Searcher
+cd LMM-Searcher
 
 # Setup environment
 cd apps/miroflow-agent
@@ -61,7 +61,7 @@ cp .env.example .env
 
 ### 2. Tool Configuration
 
-The `mmsearch` agent uses the following tools:
+The `lmm-searcher` agent uses the following tools:
 
 | Server | Description | Required Environment Variables |
 |:-------|:------------|:-------------------------------|
@@ -109,10 +109,7 @@ After setting up the environment and starting your server, run `main.py`:
 cd apps/miroflow-agent
 
 # using GPT-5 (requires OPENAI_API_KEY in .env)
-uv run python main.py llm=gpt-5 agent=mmsearch
-
-# using Gemini
-uv run python main.py llm=gemini-3 agent=mmsearch
+uv run python main.py llm=gpt-5 agent=lmm-searcher
 ```
 
 **To customize your question**, edit `main.py` line 32:
@@ -121,17 +118,33 @@ uv run python main.py llm=gemini-3 agent=mmsearch
 task_description = "Your custom question here"
 ```
 
-> **💡 Note**: The `mmsearch` agent supports multimodal inputs (images). You can provide image paths via the `task_file_name` parameter for visual search tasks.
+> **💡 Note**: The `lmm-searcher` agent supports multimodal inputs (images). You can provide image paths via the `task_file_name` parameter for visual search tasks.
+
+## Benchmark Evaluation
+
+### Prepare the Data
+Prepare your evaluation data following the format in data/MMBC/standardized_data_shuffled_multi_image.jsonl.
+
+### Run the Evaluation
+Edit the environment variables in `apps/miroflow-agent/scripts/run_evaluate_multiple_runs_mmbc.sh`.
+
+Run the evaluation script:
+```
+cd apps/miroflow-agent
+bash scripts/run_evaluate_multiple_runs_mmbc.sh
+```
+
+## Trace Collection
+You can use the following script to collect traces for SFT. It will automatically convert the trace to the sharegpt format required by SFT, and can be directly used in [LLaMA-Factory](https://github.com/hiyouga/LlamaFactory).
+```
+cd apps/collect-trace
+bash scripts/collect_trace_seed18.sh
+```
 
 ## Citation
 
 ```
-@article{huang2026vision,
-  title={Vision-DeepResearch: Incentivizing DeepResearch Capability in Multimodal Large Language Models},
-  author={Huang, Wenxuan and Zeng, Yu and Wang, Qiuchen and Fang, Zhen and Cao, Shaosheng and Chu, Zheng and Yin, Qingyu and Chen, Shuang and Yin, Zhenfei and Chen, Lin and others},
-  journal={arXiv preprint arXiv:2601.22060},
-  year={2026}
-}
+
 ```
 
 ## Acknowledgments

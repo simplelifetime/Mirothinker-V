@@ -4,14 +4,14 @@
 """
 Dump tool definitions from MCP servers to a JSON file.
 
-This script connects to MCP servers based on the agent config (e.g., mmsearch.yaml),
+This script connects to MCP servers based on the agent config (e.g., lmm-searcher.yaml),
 fetches tool definitions (names, descriptions, schemas), and saves them to a JSON file.
 The output can be used by process_logs.py to rebuild system prompts for old trace data
 that was collected with use_tool_calls=True but lacks saved tool_definitions.
 
 Usage:
-    uv run python dump_tool_definitions.py agent=mmsearch
-    uv run python dump_tool_definitions.py agent=mmsearch hydra.run.dir=/tmp/dump
+    uv run python dump_tool_definitions.py agent=lmm-searcher
+    uv run python dump_tool_definitions.py agent=lmm-searcher hydra.run.dir=/tmp/dump
 """
 
 import asyncio

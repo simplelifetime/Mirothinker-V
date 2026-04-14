@@ -7,6 +7,7 @@ name: "mmbc"
 
 data:
   data_dir: "../../data/MMBC"
+  metadata_file: "standardized_data_shuffled_multi_image.jsonl"
 
 execution:
   max_tasks: null  # null means no limit
